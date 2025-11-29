@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ChordBook — rozšírené (setlisty, PDF, prezentácia)</title>
+
+  <!-- jsPDF CDN pre generovanie PDF (export setlistu) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#071226; --panel:#0b1522; --accent:#1e90ff; --text:#e6eef8; --muted:#9fb0c6;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter, Roboto, system-ui, sans-serif;background:var(--bg);color:var(--text);}
+    #app{display:flex;height:100vh}
+    .sidebar{width:340px;padding:18px;background:linear-gradient(180deg,#071124,#071226);border-right:1px solid rgba(255,255,255,0.03);overflow:auto}
+    .sidebar h1{margin:0 0 12px 0;font-size:20px;color:var(--accent)}
+    .sidebar input, .sidebar select{width:100%;padding:8px;margin-bottom:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:var(--text)}
+    .sidebar button{width:100%;padding:10px;margin-bottom:8px;background:var(--accent);border:none;color:#041223;border-radius:8px;font-weight:700;cursor:pointer}
+    #songList{list-style:none;padding:0;margin:8px 0;max-height:32vh;overflow:auto}
+    #songList li{padding:8px;border-radius:6px;margin-bottom:6px;background:rgba(255,255,255,0.02);cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+    #songList li .title{flex:1}
+    #songList li button{margin-left:6px}
+    .main{flex:1;padding:18px;display:flex;flex-direction:column;gap:12px}
+    .panel{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:8px;flex:1;display:flex;flex-direction:column}
+    .hidden{display:none}
+    .editor{background:#071322;padding:12px;border-radius:6px;min-height:220px;outline:none;white-space:pre-wrap;color:var(--text);overflow:auto}
+    .viewerHeader{display:flex;justify-content:space-between;align-items:center}
+    .songContent{white-space:pre-wrap;font-family:monospace;line-height:1.5;overflow:auto;padding:8px;border-radius:6px;background:rgba(255,255,255,0.01)}
+    .playControls{display:flex;gap:12px;margin-top:12px;align-items:center;flex-wrap:wrap}
+    .playControls > div{background:rgba(255,255,255,0.02);padding:10px;border-radius:8px}
+    .controls input[type="range"]{vertical-align:middle}
+    .tag{display:inline-block;background:rgba(255,255,255,0.06);padding:4px 8px;border-radius:12px;margin-right:6px;font-size:12px}
+    .toolbar button{margin-right:6px;padding:6px;background:rgba(255,255,255,0.02);border:none;border-radius:4px;color:var(--text);cursor:pointer}
+    .actions{margin-top:10px;display:flex;gap:8px}
+    footer{font-size:12px;color:var(--muted);padding-top:6px}
+    .chord{color:var(--accent);font-weight:700;cursor:pointer}
+    .setlist-area{max-height:200px;overflow:auto;padding:6px;background:rgba(255,255,255,0.01);border-radius:6px}
+    .setlist-controls{display:flex;gap:8px;margin-bottom:8px}
+    .small{padding:6px 8px;font-size:13px}
+    .inline{display:inline-flex;gap:6px;align-items:center}
+    .muted{color:var(--muted)}
+    /* Modal for setlist songs */
+    .modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#06111b;padding:16px;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,0.6);z-index:200;max-width:80%;max-height:80%;overflow:auto}
+    .overlay{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:150}
+    .modal h3{margin:0 0 8px 0}
+    .navButtons{display:flex;gap:8px;margin-top:8px}
+    .kbd{background:#0b1522;border-radius:4px;padding:2px 6px;border:1px solid rgba(255,255,255,0.02);font-size:12px}
+  </style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <h1>ChordBook</h1>
+    <input id="search" placeholder="Hľadaj názov alebo tag..." />
+    <button id="newSongBtn">+ Nová pieseň</button>
+    <input id="tagFilter" placeholder="Filtrovať tag..." />
+    <ul id="songList"></ul>
+    <hr/>
+    <h3>Setlisty</h3>
+    <div class="setlist-controls">
+      <input id="newSetlistName" placeholder="Názov setlistu" />
+      <button id="createSetlistBtn" class="small">Vytvoriť</button>
+    </div>
+    <select id="setlistSelect" size="6" style="width:100%;margin-bottom:8px"></select>
+    <div class="inline" style="gap:6px;margin-bottom:8px">
+      <button id="renameSetlistBtn" class="small">Premenovať</button>
+      <button id="deleteSetlistBtn" class="small" style="background:#cc4b4b">Vymazať</button>
+      <button id="openSetlistBtn" class="small">Otvoriť (dvojklik)</button>
+    </div>
+    <div style="height:6px"></div>
+    <button id="exportSetlistPdf" class="small">Exportovať setlist (PDF)</button>
+    <button id="exportAllJson" class="small">Exportovať všetko (JSON)</button>
+    <button id="importBtn" class="small">Importovať</button>
+    <input type="file" id="importFile" style="display:none" accept=".json" />
+    <hr/>
+    <h3>Nastavenia</h3>
+    <label class="muted">Farba akordov</label>
+    <input type="color" id="chordColor" value="#1e90ff" />
+    <footer>Tip: dvojklik na setlist ho otvorí (upraviť jeho skladby). Dvojklik na pieseň v setliste otvorí pieseň.</footer>
+  </aside>
+
+  <main class="main">
+    <section id="editorSection" class="panel hidden">
+      <h2>Editor piesne</h2>
+      <input id="songTitle" placeholder="Názov piesne" />
+      <input id="songTags" placeholder="Tagy (oddelené čiarkou)" />
+      <div class="toolbar">
+        <button id="btnBold" title="Tučné (wrapy **text**)"><b>B</b></button>
+        <button id="btnColor" title="Zalomenie color">[color=red]..[/color]</button>
+        <button id="insertChord" title="Vložiť akord">[Akord]</button>
+      </div>
+      <div id="editor" contenteditable="true" class="editor" spellcheck="false">[C]Toto je [G]príklad textu s [Am]akordmi
+Verš 1
+[C]Refrén [G]lalala</div>
+      <div class="actions">
+        <button id="saveSong">Uložiť</button>
+        <button id="cancelEdit">Zrušiť</button>
+      </div>
+    </section>
+
+    <section id="viewerSection" class="panel">
+      <header class="viewerHeader">
+        <div>
+          <h2 id="viewTitle">Vyber pieseň</h2>
+          <div id="tagChips"></div>
+        </div>
+        <div class="controls">
+          <label>Text size <input id="textSize" type="range" min="12" max="48" value="18"></label>
+          <label>Transpose <input id="transpose" type="number" value="0" step="1" style="width:60px"></label>
+          <button id="transposeReset">Reset</button>
+          <button id="projectBtn">Projekcia</button>
+        </div>
+      </header>
+
+      <div class="viewerArea" id="viewerArea" style="flex:1;overflow:auto;padding:8px;touch-action:none">
+        <pre id="songContent" class="songContent"></pre>
+      </div>
+
+      <div class="playControls">
+        <div class="audioBlock">
+          <input type="text" id="audioUrl" placeholder="Audio URL (mp3) alebo YouTube link" />
+          <input type="file" id="audioFile" accept="audio/*" />
+          <button id="playAudio">Prehrať</button>
+          <button id="stopAudio">Stop</button>
+        </div>
+
+        <div class="metroBlock">
+          <label>BPM <input id="bpm" type="number" value="90" min="30" max="300" style="width:80px"></label>
+          <button id="startMetro">Štart</button>
+          <button id="stopMetro">Stop</button>
+        </div>
+
+        <div class="autoBlock">
+          <label>Autoscroll speed <input id="scrollSpeed" type="range" min="0" max="10" value="2"></label>
+          <button id="startScroll">Štart</button>
+          <button id="stopScroll">Stop</button>
+        </div>
+
+        <div class="miscBlock">
+          <button id="addToSetlistBtn">Pridať do setlistu</button>
+          <button id="deleteSongBtn" style="background:#cc4b4b">Vymazať pieseň</button>
+        </div>
+
+        <div class="navButtons" style="margin-left:auto">
+          <button id="prevSongBtn" class="small">◀ Predch.</button>
+          <span class="kbd">◀ / ▶ alebo swipe</span>
+          <button id="nextSongBtn" class="small">Ďalšia ▶</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Overlay + modal for setlist detail -->
+<div id="overlay" class="overlay hidden"></div>
+<div id="setlistModal" class="modal hidden" aria-hidden="true">
+  <h3 id="modalTitle">Setlist</h3>
+  <div id="modalSongs" style="max-height:60vh;overflow:auto"></div>
+  <div style="margin-top:8px">
+    <button id="closeModal" class="small">Zavrieť</button>
+    <button id="exportModalPdf" class="small">Exportovať len zoznam (PDF)</button>
+  </div>
+</div>
+
+<script>
+/* Kompletná implementácia podľa požiadaviek.
+   Komentáre sú v slovenčine.
+*/
+
+/* ------------------- Util transpozícia ------------------- */
+const NOTES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const FLAT_MAP = {"Db":"C#","Eb":"D#","Gb":"F#","Ab":"G#","Bb":"A#"};
+function normalize(note){ return FLAT_MAP[note] || note; }
+function transposeChord(chord, semitones){
+  const m = chord.match(/^([A-G][#b]?)(.*)$/i);
+  if(!m) return chord;
+  const root = m[1].toUpperCase();
+  const rest = m[2] || '';
+  const norm = normalize(root);
+  const idx = NOTES.indexOf(norm);
+  if(idx === -1) return chord;
+  const newIdx = (idx + semitones + 12) % 12;
+  return NOTES[newIdx] + rest;
+}
+function transposeLine(line, semitones){
+  return line.replace(/\b([A-G][#b]?m?(maj7|m7|sus2|sus4|dim|aug)?)/g, (s)=> transposeChord(s, semitones));
+}
+
+/* ------------------- Storage keys ------------------- */
+const SONGS_KEY = "chordbook_songs_v2";
+const SETLISTS_KEY = "chordbook_setlists_v2";
+const SETTINGS_KEY = "chordbook_settings_v2";
+
+function load(key, fallback){ try{ return JSON.parse(localStorage.getItem(key)) || fallback; } catch(e){ return fallback; } }
+function save(key, value){ localStorage.setItem(key, JSON.stringify(value)); }
+
+/* ------------------- State ------------------- */
+let songs = load(SONGS_KEY, []);
+let setlists = load(SETLISTS_KEY, []);
+let settings = load(SETTINGS_KEY, {chordColor: '#1e90ff'});
+function persistAll(){ save(SONGS_KEY,songs); save(SETLISTS_KEY,setlists); save(SETTINGS_KEY,settings); }
+
+/* ------------------- DOM refs ------------------- */
+const songListEl = document.getElementById('songList');
+const newSongBtn = document.getElementById('newSongBtn');
+const editorSection = document.getElementById('editorSection');
+const viewerSection = document.getElementById('viewerSection');
+const editor = document.getElementById('editor');
+const songTitle = document.getElementById('songTitle');
+const songTags = document.getElementById('songTags');
+const saveSongBtn = document.getElementById('saveSong');
+const cancelEdit = document.getElementById('cancelEdit');
+const viewTitle = document.getElementById('viewTitle');
+const songContent = document.getElementById('songContent');
+const textSize = document.getElementById('textSize');
+const transpose = document.getElementById('transpose');
+const transposeReset = document.getElementById('transposeReset');
+const startMetro = document.getElementById('startMetro');
+const stopMetro = document.getElementById('stopMetro');
+const bpmInput = document.getElementById('bpm');
+const startScroll = document.getElementById('startScroll');
+const stopScroll = document.getElementById('stopScroll');
+const scrollSpeed = document.getElementById('scrollSpeed');
+const playAudioBtn = document.getElementById('playAudio');
+const stopAudioBtn = document.getElementById('stopAudio');
+const audioUrl = document.getElementById('audioUrl');
+const audioFile = document.getElementById('audioFile');
+const insertChord = document.getElementById('insertChord');
+const projectBtn = document.getElementById('projectBtn');
+const exportSetlistPdf = document.getElementById('exportSetlistPdf');
+const exportAllJson = document.getElementById('exportAllJson');
+const importBtn = document.getElementById('importBtn');
+const importFile = document.getElementById('importFile');
+const search = document.getElementById('search');
+const tagFilter = document.getElementById('tagFilter');
+const setlistSelect = document.getElementById('setlistSelect');
+const newSetlistName = document.getElementById('newSetlistName');
+const createSetlistBtn = document.getElementById('createSetlistBtn');
+const renameSetlistBtn = document.getElementById('renameSetlistBtn');
+const deleteSetlistBtn = document.getElementById('deleteSetlistBtn');
+const chordColor = document.getElementById('chordColor');
+const setlistEl = document.getElementById('setlist');
+const addToSetlistBtn = document.getElementById('addToSetlistBtn');
+const deleteSongBtn = document.getElementById('deleteSongBtn');
+const openSetlistBtn = document.getElementById('openSetlistBtn');
+
+const overlay = document.getElementById('overlay');
+const setlistModal = document.getElementById('setlistModal');
+const modalTitle = document.getElementById('modalTitle');
+const modalSongs = document.getElementById('modalSongs');
+const closeModal = document.getElementById('closeModal');
+const exportModalPdf = document.getElementById('exportModalPdf');
+
+let editingId = null;
+let currentSong = null;
+let currentSetlistId = setlists.length ? setlists[0].id : null;
+
+/* ------------------- Demo data if empty ------------------- */
+if(!songs || songs.length===0){
+  songs = [
+    {id:Date.now()+1, title:"Amazing Grace", tags:"gospel", content:"[G]Amazing [C]Grace\nHow [G]sweet the [D]sound"},
+    {id:Date.now()+2, title:"Pop Song", tags:"pop", content:"[C]This is a [Am]song\n[C]Sing with [G]me"}
+  ];
+  persistAll();
+}
+if(!setlists || setlists.length===0){
+  setlists = [{id:1, name:"Set 1", songIds:[songs[0].id]}];
+  currentSetlistId = setlists[0].id;
+  persistAll();
+}
+chordColor.value = settings.chordColor;
+
+/* ------------------- Rendering ------------------- */
+function renderList(filter=""){
+  songListEl.innerHTML = '';
+  const q = (filter||'').toLowerCase();
+  songs.forEach(s=>{
+    if(q && !(s.title.toLowerCase().includes(q) || (s.tags||'').toLowerCase().includes(q))) return;
+    const li = document.createElement('li');
+    const title = document.createElement('div'); title.className='title';
+    title.textContent = s.title + (s.tags?(' • '+s.tags):'');
+    li.appendChild(title);
+
+    li.addEventListener('click', ()=> openViewer(s.id));
+    li.addEventListener('contextmenu', (e)=>{ e.preventDefault(); if(currentSetlistId) addSongToSetlist(currentSetlistId, s.id); else alert('Vyber setlist'); });
+
+    const addBtn = document.createElement('button'); addBtn.textContent='+'; addBtn.title='Pridať do setlistu';
+    addBtn.onclick = (ev)=>{ ev.stopPropagation(); if(currentSetlistId) addSongToSetlist(currentSetlistId, s.id); else alert('Vyber setlist'); };
+    const editBtn = document.createElement('button'); editBtn.textContent='Edit';
+    editBtn.onclick = (ev)=>{ ev.stopPropagation(); openEditor(s); };
+    li.appendChild(addBtn); li.appendChild(editBtn);
+    songListEl.appendChild(li);
+  });
+  renderSetlistSelect();
+}
+
+function renderSetlistSelect(){
+  setlistSelect.innerHTML = '';
+  setlists.forEach(sl=>{
+    const opt = document.createElement('option'); opt.value = sl.id; opt.textContent = sl.name;
+    if(sl.id === currentSetlistId) opt.selected = true;
+    setlistSelect.appendChild(opt);
+  });
+  renderSetlistView();
+}
+
+function renderSetlistView(){
+  setlistEl.innerHTML = '';
+  const sl = setlists.find(s=>s.id===currentSetlistId);
+  if(!sl) return;
+  sl.songIds.forEach(id=>{
+    const song = songs.find(x=>x.id===id);
+    if(!song) return;
+    const li = document.createElement('li');
+    li.textContent = song.title;
+    li.style.display='flex'; li.style.justifyContent='space-between'; li.style.alignItems='center';
+    li.onclick = ()=> openViewer(song.id);
+    li.ondblclick = ()=> { openViewer(song.id); closeSetlistModal(); };
+    const rm = document.createElement('button'); rm.textContent='x'; rm.onclick = (e)=>{ e.stopPropagation(); removeSongFromSetlist(sl.id, song.id); };
+    li.appendChild(rm);
+    setlistEl.appendChild(li);
+  });
+}
+
+/* ------------------- Setlist management ------------------- */
+createSetlistBtn.onclick = ()=>{
+  const name = (newSetlistName.value||'').trim();
+  if(!name) return alert('Zadaj názov setlistu');
+  const id = Date.now();
+  setlists.push({id,name,songIds:[]});
+  currentSetlistId = id; newSetlistName.value=''; persistAll(); renderSetlistSelect(); renderList();
+};
+setlistSelect.ondblclick = ()=> { openSetlistModal(Number(setlistSelect.value)); };
+openSetlistBtn.onclick = ()=> { openSetlistModal(Number(setlistSelect.value)); };
+setlistSelect.onchange = ()=> { currentSetlistId = Number(setlistSelect.value); renderSetlistView(); };
+renameSetlistBtn.onclick = ()=>{
+  const sl = setlists.find(s=>s.id===currentSetlistId); if(!sl) return;
+  const newName = prompt('Nový názov setlistu', sl.name); if(newName) { sl.name = newName.trim(); persistAll(); renderSetlistSelect(); }
+};
+deleteSetlistBtn.onclick = ()=>{
+  if(!currentSetlistId) return; if(!confirm('Vymazať setlist?')) return;
+  setlists = setlists.filter(s=>s.id !== currentSetlistId);
+  currentSetlistId = setlists.length ? setlists[0].id : null; persistAll(); renderSetlistSelect(); renderList();
+};
+function addSongToSetlist(setlistId, songId){
+  const sl = setlists.find(s=>s.id===setlistId); if(!sl) return;
+  if(!sl.songIds.includes(songId)) sl.songIds.push(songId);
+  persistAll(); renderSetlistView();
+}
+function removeSongFromSetlist(setlistId, songId){
+  const sl = setlists.find(s=>s.id===setlistId); if(!sl) return;
+  sl.songIds = sl.songIds.filter(id=>id!==songId); persistAll(); renderSetlistView();
+}
+
+/* ------------------- Modal (setlist detail) ------------------- */
+function openSetlistModal(id){
+  const sl = setlists.find(s=>s.id===id); if(!sl) return alert('Setlist nenájdený');
+  modalTitle.textContent = 'Setlist: ' + sl.name;
+  modalSongs.innerHTML = '';
+  sl.songIds.forEach((sid, idx)=>{
+    const song = songs.find(x=>x.id===sid);
+    if(!song) return;
+    const div = document.createElement('div'); div.style.display='flex'; div.style.justifyContent='space-between'; div.style.padding='6px 4px'; div.style.borderBottom='1px solid rgba(255,255,255,0.02)';
+    const left = document.createElement('div'); left.textContent = (idx+1)+'. '+song.title; left.style.cursor='pointer';
+    left.ondblclick = ()=> { openViewer(song.id); closeSetlistModal(); };
+    div.appendChild(left);
+    const buttons = document.createElement('div');
+    const up = document.createElement('button'); up.textContent='↑'; up.title='Presunúť hore'; up.onclick = (e)=>{ e.stopPropagation(); moveInSetlist(id, sid, -1); };
+    const down = document.createElement('button'); down.textContent='↓'; down.title='Presunúť dole'; down.onclick = (e)=>{ e.stopPropagation(); moveInSetlist(id, sid, 1); };
+    const remove = document.createElement('button'); remove.textContent='Odstrániť'; remove.onclick=(e)=>{ e.stopPropagation(); removeSongFromSetlist(id, sid); openSetlistModal(id); };
+    buttons.appendChild(up); buttons.appendChild(down); buttons.appendChild(remove);
+    div.appendChild(buttons);
+    modalSongs.appendChild(div);
+  });
+  overlay.classList.remove('hidden'); setlistModal.classList.remove('hidden');
+}
+function closeSetlistModal(){ overlay.classList.add('hidden'); setlistModal.classList.add('hidden'); }
+closeModal.onclick = ()=> closeSetlistModal();
+
+/* reorder in setlist */
+function moveInSetlist(setlistId, songId, dir){
+  const sl = setlists.find(s=>s.id===setlistId); if(!sl) return;
+  const i = sl.songIds.indexOf(songId); if(i === -1) return;
+  const j = i + dir; if(j < 0 || j >= sl.songIds.length) return;
+  const tmp = sl.songIds[j]; sl.songIds[j] = sl.songIds[i]; sl.songIds[i] = tmp; persistAll(); openSetlistModal(setlistId); renderSetlistView();
+}
+
+/* ------------------- Export setlist to PDF (only list) using jsPDF ------------------- */
+exportSetlistPdf.onclick = ()=> {
+  const sl = setlists.find(s=>s.id===currentSetlistId);
+  if(!sl) return alert('Vyber setlist');
+  generateSetlistPdf(sl);
+};
+exportModalPdf.onclick = ()=> {
+  const name = modalTitle.textContent.replace('Setlist: ','');
+  const sl = setlists.find(s=>s.name === name || s.id === currentSetlistId);
+  if(!sl) return alert('Setlist not found');
+  generateSetlistPdf(sl);
+};
+
+function generateSetlistPdf(sl){
+  // použitý jsPDF (UMD) z CDN
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const title = sl.name;
+  const date = new Date().toISOString().slice(0,10);
+  const filename = `setlist_${sanitizeFilename(title)}_${date}.pdf`;
+  doc.setFontSize(18); doc.text(title, 40, 60);
+  doc.setFontSize(12);
+  let y = 90;
+  sl.songIds.forEach((sid, idx)=>{
+    const s = songs.find(x=>x.id===sid);
+    if(!s) return;
+    doc.text(`${idx+1}. ${s.title}`, 40, y);
+    y += 20;
+    if(y > 750){ doc.addPage(); y = 40; }
+  });
+  doc.save(filename);
+}
+function sanitizeFilename(s){ return s.replace(/[^a-z0-9_\-]/ig,'_').replace(/_+/g,'_'); }
+
+/* ------------------- Export/Import all (JSON) ------------------- */
+exportAllJson.onclick = ()=>{
+  const data = {songs, setlists, settings};
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download='chordbook_full_export.json'; a.click();
+};
+importBtn.onclick = ()=> importFile.click();
+importFile.onchange = (e)=> {
+  const f = e.target.files[0]; if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ()=> {
+    try{
+      const obj = JSON.parse(reader.result);
+      if(obj.songs) songs = obj.songs;
+      if(obj.setlists) setlists = obj.setlists;
+      if(obj.settings) settings = obj.settings;
+      persistAll(); renderList(); renderSetlistSelect(); alert('Import hotový');
+    } catch(err){ alert('Chyba importu: ' + err.message); }
+  };
+  reader.readAsText(f);
+}
+
+/* ------------------- Editor ------------------- */
+newSongBtn.onclick = ()=> openEditor();
+insertChord.onclick = ()=> { document.execCommand('insertText', false, '[Am]'); editor.focus(); }
+document.getElementById('btnBold').onclick = ()=> { document.execCommand('insertText', false, '**tučné**'); editor.focus(); };
+document.getElementById('btnColor').onclick = ()=> { document.execCommand('insertText', false, '[color=red]akord[/color]'); editor.focus(); };
+
+function openEditor(song=null){
+  editorSection.classList.remove('hidden'); viewerSection.classList.add('hidden');
+  if(song){
+    editingId = song.id; songTitle.value = song.title; songTags.value = song.tags || ''; editor.innerText = song.content;
+  } else { editingId = null; songTitle.value=''; songTags.value=''; editor.innerText='[C]Nový text...'; }
+}
+cancelEdit.onclick = ()=> { editorSection.classList.add('hidden'); viewerSection.classList.remove('hidden'); }
+
+saveSongBtn.onclick = ()=> {
+  const title = songTitle.value.trim();
+  if(!title){ alert('Zadaj názov piesne'); return; }
+  const tags = songTags.value.trim();
+  const content = editor.innerText;
+  if(editingId){
+    const idx = songs.findIndex(x=>x.id===editingId);
+    if(idx!==-1) { songs[idx] = {...songs[idx], title, tags, content}; }
+  } else {
+    const id = Date.now();
+    songs.unshift({id,title,tags,content});
+  }
+  persistAll();
+  renderList(search.value);
+  editorSection.classList.add('hidden'); viewerSection.classList.remove('hidden');
+}
+
+/* ------------------- Viewer render with chord color ------------------- */
+function openViewer(id){
+  const s = songs.find(x=>x.id===id); if(!s) return;
+  currentSong = s; viewTitle.textContent = s.title;
+  document.getElementById('tagChips').innerHTML = (s.tags||'').split(',').filter(Boolean).map(t=>`<span class="tag">${t.trim()}</span>`).join(' ');
+  viewerSection.classList.remove('hidden'); editorSection.classList.add('hidden');
+  // when opened from setlist, set currentSetIndex for navigation
+  const sl = setlists.find(sl=>sl.id===currentSetlistId);
+  if(sl){
+    const idx = sl.songIds.indexOf(s.id);
+    if(idx !== -1){ currentSetIndex = idx; currentSetSongIds = sl.songIds.slice(); }
+  }
+  renderSongContent();
+}
+
+function renderSongContent(){
+  if(!currentSong){ songContent.textContent=''; return; }
+  const semitones = parseInt(transpose.value) || 0;
+  const lines = currentSong.content.split('\n').map(ln => transposeLine(ln, semitones));
+  songContent.style.fontSize = textSize.value + 'px';
+  songContent.innerHTML = lines.map(line => line.replace(/\[([^\]]+)\]/g, (m,ch)=>`<span class="chord" data-chord="${ch}">[${ch}]</span>`)).join('\n');
+  document.querySelectorAll('.chord').forEach(el=>{
+    el.style.color = settings.chordColor || '#1e90ff';
+    el.onclick = ()=> playChordSound(el.dataset.chord);
+  });
+}
+
+/* ------------------- Chord sound ------------------- */
+function playChordSound(chord){
+  try{
+    const root = (chord.match(/^([A-G][#b]?)/)||[])[0] || 'A';
+    const noteIndex = NOTES.indexOf(normalize(root));
+    const freq = 220 * Math.pow(2, (noteIndex - 9)/12);
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(); const g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = isNaN(freq)?440:freq;
+    g.gain.value = 0.08;
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5); o.stop(ctx.currentTime + 0.6);
+  }catch(e){ console.warn(e); }
+}
+
+/* ------------------- Metronome ------------------- */
+let metroTimer = null;
+function startMetronome(bpm){
+  stopMetronome();
+  const interval = 60000 / bpm;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  metroTimer = setInterval(()=>{
+    const o = ctx.createOscillator(); const g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = 1000; g.gain.value = 0.05;
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.06); o.stop(ctx.currentTime + 0.06);
+  }, interval);
+}
+function stopMetronome(){ if(metroTimer){ clearInterval(metroTimer); metroTimer=null; } }
+startMetro.onclick = ()=> startMetronome(parseInt(bpmInput.value)||90);
+stopMetro.onclick = ()=> stopMetronome();
+
+/* ------------------- Autoscroll (viewer) ------------------- */
+let autoScrolling = false;
+let autoScrollRAF = null;
+function startAutoScroll(speed){
+  stopAutoScroll();
+  autoScrolling = true;
+  const area = document.getElementById('viewerArea');
+  let last = performance.now();
+  function step(now){
+    if(!autoScrolling) return;
+    const dt = now - last; last = now;
+    const px = (parseFloat(speed) || 1) * dt * 0.04;
+    area.scrollTop += px;
+    autoScrollRAF = requestAnimationFrame(step);
+  }
+  autoScrollRAF = requestAnimationFrame(step);
+}
+function stopAutoScroll(){ autoScrolling=false; if(autoScrollRAF){ cancelAnimationFrame(autoScrollRAF); autoScrollRAF=null; } }
+startScroll.onclick = ()=> startAutoScroll(scrollSpeed.value);
+stopScroll.onclick = ()=> stopAutoScroll();
+
+/* ------------------- Audio playback ------------------- */
+let audio = new Audio(); let audioObjectUrl = null;
+playAudioBtn.onclick = ()=> {
+  if(audioFile.files && audioFile.files[0]){
+    if(audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+    audioObjectUrl = URL.createObjectURL(audioFile.files[0]);
+    audio.src = audioObjectUrl; audio.play();
+  } else if(audioUrl.value){
+    const v = audioUrl.value.trim();
+    if(v.includes('youtube.com') || v.includes('youtu.be')) { window.open(v, '_blank'); return; }
+    audio.src = v; audio.crossOrigin = "anonymous"; audio.play();
+  } else alert('Vyber audio súbor alebo zadaj URL');
+}
+stopAudioBtn.onclick = ()=> { audio.pause(); audio.currentTime = 0; if(audioObjectUrl){ URL.revokeObjectURL(audioObjectUrl); audioObjectUrl=null; } }
+
+/* ------------------- Presentation with autoscroll ------------------- */
+function openPresentation(song, options = {autoscroll:false, speed:2}){
+  const w = window.open('','_blank','width=1000,height=800');
+  const html = `
+    <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${escapeHtml(song.title)}</title>
+    <style>body{margin:0;background:black;color:white;font-family:monospace;padding:40px;white-space:pre-wrap;font-size:36px} .controls{position:fixed;top:10px;left:10px;right:10px;display:flex;gap:8px;z-index:10}</style>
+    </head><body>
+    <div class="controls">
+      <button id="prev">◀ Predch.</button>
+      <button id="play">Štart autoscroll</button>
+      <button id="stop">Stop</button>
+      <button id="next">Ďalšia ▶</button>
+      <label style="color:#ccc;margin-left:auto">Rýchlosť <input id="speed" type="range" min="0" max="10" value="${options.speed}"></label>
+    </div>
+    <h1>${escapeHtml(song.title)}</h1><pre id="content">${escapeHtml(song.content)}</pre>
+    <script>
+      let raf=null, scrolling=false;
+      function step(){ if(!scrolling){ raf=null; return;} document.documentElement.scrollTop += (parseFloat(document.getElementById('speed').value)||2)*0.8; raf = requestAnimationFrame(step); }
+      document.getElementById('play').onclick = ()=>{ if(raf) return; scrolling=true; step(); };
+      document.getElementById('stop').onclick = ()=>{ scrolling=false; if(raf){ cancelAnimationFrame(raf); raf=null; } };
+      // Prev/Next will postMessage to opener for navigation (if opener exists)
+      document.getElementById('prev').onclick = ()=> window.opener && window.opener.postMessage({action:'prevSong'}, '*');
+      document.getElementById('next').onclick = ()=> window.opener && window.opener.postMessage({action:'nextSong'}, '*');
+      window.addEventListener('message', (e)=>{ const d=e.data; if(d && d.action==='loadSong' && d.song){ document.title = d.song.title; document.getElementById('content').textContent = d.song.content; document.querySelector('h1').textContent = d.song.title; document.documentElement.scrollTop = 0; }});
+    <\/script>
+    </body></html>`;
+  w.document.write(html); w.document.close();
+  // Messenger for opener to receive navigation actions
+  return w;
+}
+
+/* ------------------- Presentation trigger ------------------- */
+let presentWindow = null;
+projectBtn.onclick = ()=> {
+  if(!currentSong) return alert('Vyber pieseň najprv');
+  presentWindow = openPresentation(currentSong, {autoscroll:false, speed:scrollSpeed.value});
+};
+
+/* ------------------- Navigation inside setlist (arrow keys + swipe) ------------------- */
+let currentSetSongIds = [];
+let currentSetIndex = -1;
+
+function loadCurrentSetNavigation(){
+  const sl = setlists.find(sl=>sl.id===currentSetlistId);
+  currentSetSongIds = sl ? sl.songIds.slice() : [];
+  if(currentSetSongIds.length === 0) { currentSetIndex = -1; return; }
+  // if currentSong in setlist, set index accordingly
+  if(currentSong) {
+    const idx = currentSetSongIds.indexOf(currentSong.id);
+    currentSetIndex = idx === -1 ? 0 : idx;
+  } else currentSetIndex = 0;
+}
+function goToSetIndex(i){
+  if(!currentSetSongIds || currentSetSongIds.length===0) return;
+  if(i < 0) i = 0;
+  if(i >= currentSetSongIds.length) i = currentSetSongIds.length-1;
+  currentSetIndex = i;
+  const id = currentSetSongIds[currentSetIndex];
+  openViewer(id);
+  // notify presentation to load new song
+  if(presentWindow && !presentWindow.closed) presentWindow.postMessage({action:'loadSong', song: currentSong}, '*');
+}
+document.getElementById('prevSongBtn').onclick = ()=> { goToSetIndex((currentSetIndex||0)-1); };
+document.getElementById('nextSongBtn').onclick = ()=> { goToSetIndex((currentSetIndex||0)+1); };
+
+/* Arrow keys */
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'ArrowRight') { goToSetIndex((currentSetIndex||0)+1); }
+  if(e.key === 'ArrowLeft') { goToSetIndex((currentSetIndex||0)-1); }
+});
+
+/* Swipe: detect on viewerArea */
+let touchStartX = 0, touchStartY = 0;
+const viewerArea = document.getElementById('viewerArea');
+viewerArea.addEventListener('touchstart', (e)=> { if(e.touches && e.touches[0]){ touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY; }});
+viewerArea.addEventListener('touchend', (e)=> {
+  if(!e.changedTouches || !e.changedTouches[0]) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  const dy = e.changedTouches[0].clientY - touchStartY;
+  if(Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)){
+    if(dx < 0) { goToSetIndex((currentSetIndex||0)+1); } else { goToSetIndex((currentSetIndex||0)-1); }
+  }
+});
+
+/* ------------------- Delete & setlist add from viewer ------------------- */
+document.getElementById('addToSetlistBtn').onclick = ()=> {
+  if(!currentSong) return alert('Vyber pieseň'); if(!currentSetlistId) return alert('Vyber setlist');
+  addSongToSetlist(currentSetlistId, currentSong.id);
+};
+deleteSongBtn.onclick = ()=> {
+  if(!currentSong) return alert('Vyber pieseň');
+  if(!confirm('Vymazať pieseň?')) return;
+  songs = songs.filter(s=>s.id !== currentSong.id);
+  setlists.forEach(sl=> sl.songIds = sl.songIds.filter(id=>id !== currentSong.id));
+  currentSong = null; persistAll(); renderList(); renderSetlistView(); songContent.textContent=''; viewTitle.textContent='Vyber pieseň';
+};
+
+/* ------------------- UI events ------------------- */
+search.oninput = ()=> renderList(search.value);
+tagFilter.oninput = ()=> {
+  const t = tagFilter.value.trim();
+  if(!t) renderList();
+  else renderList(t);
+}
+textSize.oninput = ()=> songContent.style.fontSize = textSize.value + 'px';
+transpose.oninput = ()=> renderSongContent();
+transposeReset.onclick = ()=> { transpose.value = 0; renderSongContent(); }
+chordColor.oninput = ()=> { settings.chordColor = chordColor.value; persistAll(); renderSongContent(); }
+
+/* ------------------- Helpers ------------------- */
+function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+/* ------------------- Init render ------------------- */
+renderList(); renderSetlistSelect();
+
+/* expose helpers for debugging */
+window._cb = {songs, setlists, settings, persistAll, goToSetIndex};
+
+/* ------------------- Close modal when clicking overlay ------------------- */
+overlay.addEventListener('click', ()=> closeSetlistModal());
+
+</script>
+</body>
+</html>
